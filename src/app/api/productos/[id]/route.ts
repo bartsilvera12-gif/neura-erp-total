@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getTenantSupabaseFromAuth } from "@/lib/supabase/tenant-api";
 import { successResponse, errorResponse } from "@/lib/api/response";
 import { API_ERRORS } from "@/lib/api/errors";
+import { isAdmin, getAuthWithRol } from "@/lib/middleware/auth";
 import { normalizeUpperText, normalizeUpperCodigoBarras } from "@/lib/text/normalize";
 import type { AppSupabaseClient } from "@/lib/supabase/schema";
 import { guardarCaracteristicas, leerCaracteristicas } from "@/lib/inventario/server/caracteristicas-web";
@@ -268,6 +269,13 @@ export async function PATCH(
         costoUnitarioMov = Number((prev as { costo_promedio?: number }).costo_promedio ?? 0);
       }
       stockNuevo = Number(patch.stock_actual as number);
+      // Solo el administrador puede ajustar stock (#827).
+      if (stockPrevio != null && stockNuevo !== stockPrevio && !isAdmin(await getAuthWithRol(request))) {
+        return NextResponse.json(
+          errorResponse("Solo un administrador puede ajustar el stock."),
+          { status: 403 }
+        );
+      }
     }
 
     const upd = await sb

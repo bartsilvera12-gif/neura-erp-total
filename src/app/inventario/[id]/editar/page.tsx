@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { cargarSeries, getSeries, type Serie } from "@/lib/inventario/series";
 import { useRouter, useParams } from "next/navigation";
+import { useIsAdmin } from "@/lib/auth/use-is-admin";
 import MontoInput from "@/components/ui/MontoInput";
 import PresentacionesEditor from "@/components/inventario/PresentacionesEditor";
 import { getProducto, productoExiste, updateProducto } from "@/lib/inventario/storage";
@@ -28,6 +29,7 @@ interface ProvRow { id: string; nombre: string }
 
 export default function EditarProductoPage() {
   const router = useRouter();
+  const { isAdmin: puedeAjustarStock } = useIsAdmin();
   const params = useParams();
   const id = (params?.id as string) ?? "";
 
@@ -1193,12 +1195,17 @@ export default function EditarProductoPage() {
                 className={inputClass}
                 min={0}
                 required={showStock}
+                readOnly={!puedeAjustarStock}
+                title={puedeAjustarStock ? undefined : "Solo un administrador puede ajustar el stock"}
               />
               {/* Sumar o restar unidades sin tener que calcular el total nuevo.
                   Antes había que leer el stock, hacer la cuenta de cabeza y
                   escribir el resultado: cargar 5 unidades sobre 28 obligaba a
                   tipear 33, y un error ahí pisa el inventario entero. */}
-              <div className="mt-2 flex flex-wrap items-center gap-2">
+              {!puedeAjustarStock && (
+                <p className="mt-1.5 text-xs text-amber-600">Solo un administrador puede ajustar el stock.</p>
+              )}
+              <div className={`mt-2 flex flex-wrap items-center gap-2 ${puedeAjustarStock ? "" : "hidden"}`}>
                 <span className="text-xs text-gray-500">Cargar o descontar:</span>
                 <div className="inline-flex items-center rounded-lg border border-slate-200 overflow-hidden">
                   <button
