@@ -164,7 +164,7 @@ export async function agregarProductoVenta(
 
     const controlaStock = prod.controla_stock !== false;
     const stockActual = num(prod.stock_actual);
-    if (controlaStock && stockActual < p.cantidad) {
+    if (controlaStock && !p.permitirSinStock && stockActual < p.cantidad) {
       throw new AgregarProductoError(
         `No hay stock suficiente de ${String(prod.nombre ?? "")}: quedan ${stockActual} y se piden ${p.cantidad}.`
       );

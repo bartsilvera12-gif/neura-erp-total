@@ -525,15 +525,6 @@ export async function createVentaTransaccionalPg(
     }
   }
 
-  // Productos sin stock suficiente: bloqueo duro, no se puede autorizar (#827).
-  const faltantesProd = faltantes.filter((f) => f.tipo === "producto");
-  if (faltantesProd.length > 0) {
-    const det = faltantesProd
-      .map((f) => `${f.nombre} (stock ${f.stock_actual}, solicitado ${f.solicitado})`)
-      .join("; ");
-    throw new Error(`Stock insuficiente: no se pueden facturar productos sin stock. ${det}`);
-  }
-
   if (faltantes.length > 0 && !params.permitirSinStock) {
     throw new StockInsuficienteError(faltantes);
   }

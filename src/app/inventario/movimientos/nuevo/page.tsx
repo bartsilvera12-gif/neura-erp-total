@@ -2,14 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useIsAdmin } from "@/lib/auth/use-is-admin";
 import MontoInput from "@/components/ui/MontoInput";
 import { getProductos, saveMovimiento } from "@/lib/inventario/storage";
 import type { Producto, TipoMovimiento, OrigenMovimiento } from "@/lib/inventario/types";
 
 export default function NuevoMovimientoPage() {
   const router = useRouter();
-  const { isAdmin } = useIsAdmin();
   const [productos, setProductos] = useState<Producto[]>([]);
 
   const [form, setForm] = useState({
@@ -56,11 +54,6 @@ export default function NuevoMovimientoPage() {
 
     const productoSeleccionado = productos.find((p) => p.id === form.producto_id);
     if (!productoSeleccionado) return;
-    // Solo el administrador puede ajustar stock (#827).
-    if (!isAdmin && (form.tipo === "AJUSTE" || form.origen === "ajuste_manual")) {
-      alert("Solo un administrador puede realizar ajustes de stock.");
-      return;
-    }
 
     const cantidadNum =
       form.tipo === "AJUSTE"
@@ -129,7 +122,7 @@ export default function NuevoMovimientoPage() {
               >
                 <option value="ENTRADA">ENTRADA — aumenta stock</option>
                 <option value="SALIDA">SALIDA — disminuye stock</option>
-                {isAdmin && <option value="AJUSTE">AJUSTE — corrección manual</option>}
+                <option value="AJUSTE">AJUSTE — corrección manual</option>
               </select>
             </div>
 
@@ -143,7 +136,7 @@ export default function NuevoMovimientoPage() {
               >
                 <option value="compra">Compra</option>
                 <option value="venta">Venta</option>
-                {isAdmin && <option value="ajuste_manual">Ajuste manual</option>}
+                <option value="ajuste_manual">Ajuste manual</option>
               </select>
             </div>
           </div>
