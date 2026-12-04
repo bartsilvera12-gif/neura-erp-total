@@ -140,7 +140,7 @@ export async function anularVentaPg(
         await client.query("ROLLBACK");
         throw new AnularVentaError(
           "factura_aprobada_sifen",
-          "No se puede anular: la factura electrónica ya fue enviada/aprobada por la SET. Emití una Nota de Crédito desde el detalle de la factura para revertirla."
+          "No se puede anular: la factura electrónica ya fue enviada/aprobada por la SET. Emití una Nota de Crédito para revertirla."
         );
       }
     }

@@ -692,16 +692,6 @@ function AnularVentaModal({
           {error && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
               {error}
-              {venta.factura_id && /Nota de Cr[eé]dito/i.test(error) && (
-                <div className="mt-2">
-                  <Link
-                    href={`/facturas/${venta.factura_id}`}
-                    className="font-bold underline text-red-800"
-                  >
-                    Ir a la factura para emitir la Nota de Crédito
-                  </Link>
-                </div>
-              )}
             </div>
           )}
           <div className="flex justify-end gap-2 pt-2">
