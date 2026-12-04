@@ -639,17 +639,25 @@ function AnularVentaModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function submit() {
+  const [puedeCancelarSifen, setPuedeCancelarSifen] = useState(false);
+  const [requiereNc, setRequiereNc] = useState(false);
+
+  async function submit(cancelarSifen = false) {
     setLoading(true);
     setError(null);
     try {
       const res = await fetch(`/api/ventas/${venta.id}/anular`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ motivo: motivo.trim() || null }),
+        body: JSON.stringify({ motivo: motivo.trim() || null, cancelar_sifen: cancelarSifen }),
       });
       const json = await res.json();
       if (!res.ok || json.error) {
+        if (json.code === "factura_cancelable_sifen") setPuedeCancelarSifen(true);
+        if (json.code === "factura_aprobada_sifen") {
+          setPuedeCancelarSifen(false);
+          setRequiereNc(true);
+        }
         throw new Error(json.error ?? `Error ${res.status}`);
       }
       onDone();
@@ -692,6 +700,14 @@ function AnularVentaModal({
           {error && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
               {error}
+              {requiereNc && (
+                <>
+                  {" "}
+                  <Link href="/notas-credito" className="font-semibold underline">
+                    Ir a Notas de Crédito
+                  </Link>
+                </>
+              )}
             </div>
           )}
           <div className="flex justify-end gap-2 pt-2">
@@ -705,11 +721,15 @@ function AnularVentaModal({
             </button>
             <button
               type="button"
-              onClick={submit}
+              onClick={() => submit(puedeCancelarSifen)}
               disabled={loading}
               className="rounded-lg bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
             >
-              {loading ? "Anulando..." : "Anular venta"}
+              {loading
+                ? "Anulando..."
+                : puedeCancelarSifen
+                  ? "Cancelar en SIFEN y anular"
+                  : "Anular venta"}
             </button>
           </div>
         </div>

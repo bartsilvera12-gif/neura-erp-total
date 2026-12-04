@@ -12,6 +12,10 @@
 import { getChatPostgresPool, quoteSchemaTable } from "@/lib/supabase/chat-pg-pool";
 import { assertAllowedChatDataSchema } from "@/lib/supabase/chat-data-schema";
 import { anularDevolucionConClient } from "@/lib/devoluciones/server/devoluciones-pg";
+import {
+  buildSifenCancelacionPreview,
+  normalizePlazoCancelacionHoras,
+} from "@/lib/sifen/sifen-cancelacion-rules";
 
 function pool() {
   const p = getChatPostgresPool();
@@ -25,15 +29,24 @@ export type AnularVentaCode =
   | "venta_de_guarda"
   | "sin_caja"
   | "caja_cerrada"
-  | "factura_aprobada_sifen";
+  | "factura_aprobada_sifen"
+  | "factura_cancelable_sifen";
 
 /** Error tipado para mapear a HTTP en la ruta (404/409/400). */
 export class AnularVentaError extends Error {
   code: AnularVentaCode;
-  constructor(code: AnularVentaCode, message: string) {
+  puedeCancelar?: boolean;
+  facturaId?: string;
+  constructor(
+    code: AnularVentaCode,
+    message: string,
+    extra?: { puedeCancelar?: boolean; facturaId?: string }
+  ) {
     super(message);
     this.name = "AnularVentaError";
     this.code = code;
+    this.puedeCancelar = extra?.puedeCancelar;
+    this.facturaId = extra?.facturaId;
   }
 }
 
@@ -55,7 +68,8 @@ export async function anularVentaPg(
   empresaId: string,
   ventaId: string,
   usuario: { id: string | null; nombre: string | null },
-  motivo: string | null
+  motivo: string | null,
+  opts: { cancelarSifen?: boolean } = {}
 ): Promise<AnularVentaResult> {
   const schema = assertAllowedChatDataSchema(schemaRaw);
   const tV = quoteSchemaTable(schema, "ventas");
@@ -69,6 +83,9 @@ export async function anularVentaPg(
   const tRes = quoteSchemaTable(schema, "reservas");
   const tFac = quoteSchemaTable(schema, "facturas");
   const tFE = quoteSchemaTable(schema, "factura_electronica");
+  const tFEEv = quoteSchemaTable(schema, "factura_electronica_evento");
+  const tCfg = quoteSchemaTable(schema, "empresa_sifen_config");
+  const tPagos = quoteSchemaTable(schema, "pagos");
 
   const client = await pool().connect();
   try {
@@ -129,18 +146,76 @@ export async function anularVentaPg(
     // Si nunca llegó a la SET (borrador/generado/firmado/error_envio/rechazado),
     // se marca 'cancelado' más abajo junto con la factura.
     if (venta.factura_id) {
-      const feQ = await client.query<{ estado_sifen: string }>(
-        `SELECT estado_sifen FROM ${tFE}
+      const feQ = await client.query<{
+        id: string;
+        estado_sifen: string;
+        sifen_aprobado_at: string | null;
+        sifen_cancelado_at: string | null;
+      }>(
+        `SELECT id::text AS id, estado_sifen, sifen_aprobado_at::text AS sifen_aprobado_at,
+                sifen_cancelado_at::text AS sifen_cancelado_at
+           FROM ${tFE}
           WHERE factura_id = $1::uuid AND empresa_id = $2::uuid
           LIMIT 1 FOR UPDATE`,
         [venta.factura_id, empresaId]
       );
-      const estSifen = feQ.rows[0] ? String(feQ.rows[0].estado_sifen) : null;
-      if (estSifen === "aprobado" || estSifen === "enviado") {
+      const fe = feQ.rows[0] ?? null;
+      const estSifen = fe ? String(fe.estado_sifen) : null;
+      if (estSifen === "aprobado") {
+        // ¿Se puede cancelar el DE (plazo y sin pagos)? Mismas reglas que
+        // /api/facturas/[id]/sifen/cancelar.
+        const cfgQ = await client.query<{ plazo: unknown }>(
+          `SELECT sifen_plazo_cancelacion_horas AS plazo FROM ${tCfg} WHERE empresa_id = $1::uuid LIMIT 1`,
+          [empresaId]
+        );
+        const pagosQ = await client.query<{ n: string }>(
+          `SELECT count(*)::text AS n FROM ${tPagos} WHERE factura_id = $1::uuid AND empresa_id = $2::uuid`,
+          [venta.factura_id, empresaId]
+        );
+        const preview = buildSifenCancelacionPreview({
+          estadoSifen: estSifen,
+          sifenAprobadoAtIso: fe!.sifen_aprobado_at,
+          sifenCanceladoAtIso: fe!.sifen_cancelado_at,
+          plazoHoras: normalizePlazoCancelacionHoras(cfgQ.rows[0]?.plazo ?? 48),
+          pagosCount: Number(pagosQ.rows[0]?.n) || 0,
+          nowMs: Date.now(),
+        });
+        if (!preview.puede_cancelar) {
+          await client.query("ROLLBACK");
+          throw new AnularVentaError(
+            "factura_aprobada_sifen",
+            `No se puede cancelar la factura electrónica: ${preview.motivo_bloqueo ?? "no cumple las condiciones"} Emití una Nota de Crédito para devolver la mercadería y revertir la factura.`,
+            { puedeCancelar: false, facturaId: venta.factura_id }
+          );
+        }
+        if (!opts.cancelarSifen) {
+          await client.query("ROLLBACK");
+          throw new AnularVentaError(
+            "factura_cancelable_sifen",
+            "La factura electrónica ya fue aprobada por la SET, pero todavía está dentro del plazo de cancelación. Podés cancelarla en SIFEN y anular la venta.",
+            { puedeCancelar: true, facturaId: venta.factura_id }
+          );
+        }
+        // Cancelar el DE (estado, motivo y evento) en la MISMA transacción.
+        const motivoCanc = (motivo && motivo.length >= 5 ? motivo : `Anulación de venta ${venta.numero_control ?? ""}`).slice(0, 2000);
+        await client.query(
+          `UPDATE ${tFE} SET estado_sifen = 'cancelado', sifen_cancelado_at = now(), sifen_cancelacion_motivo = $1
+            WHERE id = $2::uuid AND empresa_id = $3::uuid`,
+          [motivoCanc, fe!.id, empresaId]
+        );
+        await client.query(
+          `INSERT INTO ${tFEEv} (empresa_id, factura_electronica_id, tipo, detalle)
+           VALUES ($1::uuid, $2::uuid, 'cancelacion', $3::jsonb)`,
+          [empresaId, fe!.id, JSON.stringify({
+            origen: "anular_venta", venta_id: ventaId, factura_id: venta.factura_id,
+            motivo: motivoCanc, cancelado_en: new Date().toISOString(),
+          })]
+        );
+      } else if (estSifen === "enviado") {
         await client.query("ROLLBACK");
         throw new AnularVentaError(
           "factura_aprobada_sifen",
-          "No se puede anular: la factura electrónica ya fue enviada/aprobada por la SET. Emití una Nota de Crédito para revertirla."
+          "No se puede anular: la factura electrónica fue enviada a la SET y todavía no tiene respuesta. Esperá la aprobación (Consultar lote SET) y volvé a intentar."
         );
       }
     }

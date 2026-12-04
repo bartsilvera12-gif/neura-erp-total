@@ -46,7 +46,8 @@ export async function POST(
         id: ctx.auth.usuarioCatalogId ?? null,
         nombre: ctx.auth.nombre ?? ctx.auth.user?.email ?? null,
       },
-      motivo
+      motivo,
+      { cancelarSifen: (body as { cancelar_sifen?: unknown } | null)?.cancelar_sifen === true }
     );
 
     return NextResponse.json(
@@ -61,9 +62,17 @@ export async function POST(
       const status =
         err.code === "venta_no_encontrada" ? 404 :
         err.code === "venta_ya_anulada" ? 409 :
-        err.code === "factura_aprobada_sifen" ? 409 :
+        err.code === "factura_aprobada_sifen" || err.code === "factura_cancelable_sifen" ? 409 :
         400; // sin_caja | caja_cerrada
-      return NextResponse.json(errorResponse(err.message), { status });
+      return NextResponse.json(
+        {
+          ...errorResponse(err.message),
+          code: err.code,
+          puede_cancelar_sifen: err.puedeCancelar ?? null,
+          factura_id: err.facturaId ?? null,
+        },
+        { status }
+      );
     }
     const msg = err instanceof Error ? err.message : "No se pudo anular la venta.";
     return NextResponse.json(errorResponse(msg), { status: 500 });
