@@ -325,7 +325,7 @@ export async function PATCH(
         /* si falla el lookup del nombre, no bloqueamos el ajuste */
       }
       try {
-        await sb.from("movimientos_inventario").insert({
+        const movIns = await sb.from("movimientos_inventario").insert({
           empresa_id: empresaId,
           producto_id: id,
           producto_nombre: productoNombrePrevio,
@@ -339,6 +339,7 @@ export async function PATCH(
           created_by: ctx.auth.usuarioCatalogId ?? null,
           usuario_nombre: nombreUsuario,
         });
+        if (movIns.error) throw new Error(movIns.error.message);
       } catch (movErr) {
         console.error(
           "[/api/productos/[id] PATCH] ajuste_manual mov insert fallo",

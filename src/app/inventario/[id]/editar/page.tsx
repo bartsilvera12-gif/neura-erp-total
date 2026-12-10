@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cargarSeries, getSeries, type Serie } from "@/lib/inventario/series";
 import { useRouter, useParams } from "next/navigation";
 import { useIsAdmin } from "@/lib/auth/use-is-admin";
@@ -65,6 +65,8 @@ export default function EditarProductoPage() {
   const [imagenUrl, setImagenUrl] = useState<string | null>(null);
   const [codigoOriginal, setCodigoOriginal] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const submitRef = useRef(false);
+  const [exito, setExito] = useState<string | null>(null);
   const [generandoCodigo, setGenerandoCodigo] = useState(false);
   const [generandoSku, setGenerandoSku] = useState(false);
   const [skuPatrones, setSkuPatrones] = useState<{ prefix: string; siguiente: string }[]>([]);
@@ -350,15 +352,31 @@ export default function EditarProductoPage() {
     e.preventDefault();
     e.stopPropagation();
     console.log("[inventario/editar] handleSubmit start", { id });
-    if (submitting) return;
+    // El ref corta el doble clic al instante (el estado tarda un render en reflejarse).
+    if (submitting || submitRef.current) return;
     setErrorDuplicado(null);
     setErrorGeneral(null);
-    setSubmitting(true);
 
     const showErr = (msg: string) => {
       setErrorGeneral(msg);
       try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch {}
     };
+
+    // Validaciones visibles (el formulario usa noValidate, así que hay que avisar acá).
+    if (!form.nombre.trim()) { showErr("Ingresá el nombre del producto."); return; }
+    if (tipoGastro === "reventa" && !form.sku.trim()) { showErr("Ingresá el SKU interno del producto."); return; }
+    if (form.costo_promedio.trim() === "" || isNaN(parseFloat(form.costo_promedio))) { showErr("Ingresá el costo promedio."); return; }
+    if (showPrecioVenta && (form.precio_venta.trim() === "" || isNaN(parseFloat(form.precio_venta)))) { showErr("Ingresá el precio de venta."); return; }
+    if (showStock) {
+      const sa = parseInt(form.stock_actual, 10);
+      const sm = parseInt(form.stock_minimo, 10);
+      if (isNaN(sa) || sa < 0) { showErr("El stock actual debe ser un número igual o mayor a 0."); return; }
+      if (isNaN(sm) || sm < 0) { showErr("El stock mínimo debe ser un número igual o mayor a 0."); return; }
+    }
+
+    submitRef.current = true;
+    setSubmitting(true);
+    let guardado = false;
 
     try {
       const codigoIngresado = form.codigo_barras.trim();
@@ -385,7 +403,11 @@ export default function EditarProductoPage() {
         precio_mayorista: form.precio_mayorista.trim() !== "" ? parseFloat(form.precio_mayorista) || null : null,
         cantidad_minima_mayorista: form.cantidad_minima_mayorista.trim() !== "" ? parseFloat(form.cantidad_minima_mayorista) || null : null,
         precio_distribuidor: form.precio_distribuidor.trim() !== "" ? parseFloat(form.precio_distribuidor) || null : null,
-        stock_actual: parseInt(form.stock_actual) || 0,
+        // El stock solo se manda si se tocó: así no se pisa con un valor viejo
+        // (si otro usuario vendió mientras tanto) ni se duplica el ajuste manual.
+        ...((parseInt(form.stock_actual) || 0) !== (stockOriginal ?? null)
+          ? { stock_actual: parseInt(form.stock_actual) || 0 }
+          : {}),
         stock_minimo: parseInt(form.stock_minimo) || 0,
         unidad_medida: "UNIDAD",  // TOTAL: la unidad siempre es UNIDAD
         metodo_valuacion: form.metodo_valuacion,
@@ -433,7 +455,10 @@ export default function EditarProductoPage() {
             }
           }
         }
-        router.push("/inventario");
+        guardado = true;
+        setExito("Cambios guardados correctamente. Volviendo al inventario…");
+        try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch {}
+        setTimeout(() => router.push("/inventario"), 1200);
       } else {
         showErr("No se pudo guardar los cambios. Revisá los datos e intentá nuevamente.");
       }
@@ -441,7 +466,11 @@ export default function EditarProductoPage() {
       console.error("[inventario/editar] handleSubmit error:", err);
       showErr(err instanceof Error ? err.message : "No se pudieron guardar los cambios.");
     } finally {
-      setSubmitting(false);
+      // Si se guardó, el botón queda bloqueado hasta que se vuelve al listado.
+      if (!guardado) {
+        submitRef.current = false;
+        setSubmitting(false);
+      }
     }
   }
 
@@ -528,6 +557,11 @@ export default function EditarProductoPage() {
 
       <div className="bg-white rounded-xl shadow p-6">
         <form className="space-y-6" onSubmit={handleSubmit} noValidate>
+          {exito && (
+            <div className="bg-green-50 border border-green-200 rounded-lg p-3" role="status">
+              <p className="text-sm font-semibold text-green-700">{exito}</p>
+            </div>
+          )}
           {errorGeneral && (
             <div className="bg-red-50 border border-red-200 rounded-lg p-3">
               <p className="text-sm text-red-700">{errorGeneral}</p>
