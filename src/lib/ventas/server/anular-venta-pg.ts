@@ -137,8 +137,24 @@ export async function anularVentaPg(
       [venta.caja_id, empresaId]
     );
     if (!cQ.rows[0] || String(cQ.rows[0].estado) !== "abierta") {
+      // Si la factura electrónica ya fue aprobada por la SET, la salida correcta es la
+      // Nota de Crédito: lo decimos junto con el motivo de la caja.
+      let hintNc = false;
+      if (venta.factura_id) {
+        const feHint = await client.query<{ estado_sifen: string }>(
+          `SELECT estado_sifen FROM ${tFE} WHERE factura_id = $1::uuid AND empresa_id = $2::uuid LIMIT 1`,
+          [venta.factura_id, empresaId]
+        );
+        hintNc = String(feHint.rows[0]?.estado_sifen ?? "") === "aprobado";
+      }
       await client.query("ROLLBACK");
-      throw new AnularVentaError("caja_cerrada", "No se puede anular: la caja de esta venta ya está cerrada.");
+      throw new AnularVentaError(
+        "caja_cerrada",
+        hintNc
+          ? "No se puede anular: la caja de esta venta ya está cerrada y la factura electrónica ya fue aprobada por la SET. Para corregirla emití una Nota de Crédito."
+          : "No se puede anular: la caja de esta venta ya está cerrada.",
+        hintNc ? { puedeCancelar: false, facturaId: venta.factura_id ?? undefined } : undefined
+      );
     }
 
     // ── 2c) Factura electrónica: si el DE ya fue aprobado/enviado a la SET, NO se

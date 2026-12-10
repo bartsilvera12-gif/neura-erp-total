@@ -654,7 +654,7 @@ function AnularVentaModal({
       const json = await res.json();
       if (!res.ok || json.error) {
         if (json.code === "factura_cancelable_sifen") setPuedeCancelarSifen(true);
-        if (json.code === "factura_aprobada_sifen") {
+        if (json.code === "factura_aprobada_sifen" || (json.code === "caja_cerrada" && json.factura_id)) {
           setPuedeCancelarSifen(false);
           setRequiereNc(true);
         }
