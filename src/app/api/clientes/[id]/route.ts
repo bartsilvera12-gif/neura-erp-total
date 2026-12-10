@@ -151,6 +151,27 @@ export async function PATCH(
       }
     }
 
+    const nuevoRuc = typeof patch.ruc === "string" ? patch.ruc.trim() : "";
+    if (nuevoRuc) {
+      const { data: dup } = await supabase
+        .from("clientes")
+        .select("id, empresa, nombre")
+        .eq("empresa_id", auth.empresa_id)
+        .eq("ruc", nuevoRuc)
+        .neq("id", clienteId)
+        .is("deleted_at", null)
+        .limit(1);
+      if (dup && dup.length > 0) {
+        const d = dup[0] as { empresa?: string | null; nombre?: string | null };
+        return NextResponse.json(
+          errorResponse(
+            `Ya existe otro cliente con el RUC ${nuevoRuc} (${d.empresa || d.nombre || "sin nombre"}). Corregí el RUC o dalo de baja al duplicado.`
+          ),
+          { status: 400 }
+        );
+      }
+    }
+
     const { data, error } = await supabase
       .from("clientes")
       .update(patch)
@@ -254,7 +275,7 @@ export async function DELETE(
       if (tieneVentas) partes.push("ventas");
       if (tieneTipificaciones) partes.push("tipificaciones");
       return NextResponse.json(
-        errorResponse(`No se puede eliminar: el cliente tiene ${partes.join(" y ")} asociados`),
+        errorResponse(`No se puede eliminar: el cliente tiene ${partes.join(" y ")} asociados. Para conservar el historial, usá "Dar de baja cliente" en la ficha del cliente.`),
         { status: 400 }
       );
     }

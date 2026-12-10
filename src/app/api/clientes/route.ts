@@ -402,6 +402,27 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Un RUC no puede estar en dos clientes activos: la factura toma el RUC de la
+    // ficha y el nombre se elige por otro lado, y si hay duplicados se mezclan.
+    if (insertBase.ruc) {
+      const { data: dup } = await supabase
+        .from("clientes")
+        .select("id, empresa, nombre")
+        .eq("empresa_id", auth.empresa_id)
+        .eq("ruc", insertBase.ruc)
+        .is("deleted_at", null)
+        .limit(1);
+      if (dup && dup.length > 0) {
+        const d = dup[0] as { empresa?: string | null; nombre?: string | null };
+        return NextResponse.json(
+          errorResponse(
+            `Ya existe un cliente con el RUC ${insertBase.ruc} (${d.empresa || d.nombre || "sin nombre"}). Usá ese cliente o corregí el RUC.`
+          ),
+          { status: 400 }
+        );
+      }
+    }
+
     const rowWithPlan =
       planComercial ? { ...insertBase, plan_comercial_id: planComercial } : insertBase;
 
