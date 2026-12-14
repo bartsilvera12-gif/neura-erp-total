@@ -411,6 +411,52 @@ export default function InventarioPage() {
     }
   }
 
+  /** Elimina los productos tildados; el server saltea los que tienen movimientos o ventas. */
+  async function eliminarMasivo() {
+    if (seleccion.size === 0 || masivoGuardando || todoElFiltro) return;
+    if (
+      !window.confirm(
+        `Vas a eliminar ${seleccion.size.toLocaleString("es-PY")} producto${seleccion.size === 1 ? "" : "s"}. ` +
+          "Los que tengan movimientos o ventas no se eliminan. ¿Seguimos?",
+      )
+    ) {
+      return;
+    }
+    setMasivoGuardando(true);
+    setMasivoAviso(null);
+    setTiendaError(null);
+    try {
+      const r = await fetch("/api/productos/eliminar-masivo", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: [...seleccion] }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j?.success) {
+        throw new Error((j as { error?: string })?.error ?? "No se pudo eliminar.");
+      }
+      const { eliminados = [], no_eliminados = [] } = (j.data ?? {}) as {
+        eliminados?: { sku: string }[];
+        no_eliminados?: { nombre: string; sku: string; motivo: string }[];
+      };
+      let msg = `Eliminados: ${eliminados.length.toLocaleString("es-PY")}.`;
+      if (no_eliminados.length > 0) {
+        msg +=
+          ` No se pudieron eliminar ${no_eliminados.length}: ` +
+          no_eliminados.map((n) => `${n.sku ? n.sku + " " : ""}${n.nombre} (${n.motivo})`).join("; ");
+      }
+      setMasivoAviso(msg);
+      setSeleccion(new Set());
+      setTodoElFiltro(false);
+      setRefreshKey((k) => k + 1);
+    } catch (e) {
+      setTiendaError(e instanceof Error ? e.message : "No se pudo eliminar.");
+    } finally {
+      setMasivoGuardando(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -632,6 +678,16 @@ export default function InventarioPage() {
               >
                 <StarOff className="h-3.5 w-3.5" />
                 Quitar destacado
+              </button>
+              <button
+                type="button"
+                disabled={masivoGuardando || todoElFiltro}
+                onClick={eliminarMasivo}
+                title={todoElFiltro ? "Tildá los productos de a una página para eliminarlos" : undefined}
+                className="inline-flex items-center gap-1.5 rounded-lg border-2 border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-600 transition-all hover:border-red-300 hover:bg-red-50 active:scale-95 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Eliminar seleccionados
               </button>
               <button
                 type="button"
