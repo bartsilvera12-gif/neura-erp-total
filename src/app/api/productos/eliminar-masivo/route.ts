@@ -85,10 +85,9 @@ export async function POST(request: NextRequest) {
 
       const conMov = new Set<string>();
       const conVentas = new Set<string>();
-      const tablas: { tabla: "movimientos_inventario" | "ventas_items" | "factura_items"; set: Set<string> }[] = [
+      const tablas: { tabla: "movimientos_inventario" | "ventas_items"; set: Set<string> }[] = [
         { tabla: "movimientos_inventario", set: conMov },
         { tabla: "ventas_items", set: conVentas },
-        { tabla: "factura_items", set: conVentas },
       ];
       const idsExistentes = encontrados.map((p) => p.id);
       if (idsExistentes.length > 0) {
@@ -132,6 +131,5 @@ export async function POST(request: NextRequest) {
     );
   } catch (err) {
     console.error("[/api/productos/eliminar-masivo POST]", err instanceof Error ? err.message : err);
-    return NextResponse.json(errorResponse("No se pudieron eliminar los productos."), { status: 500 });
-  }
+    return NextResponse.json(errorResponse("No se pudieron eliminar los productos."), { status: 500 });  }
 }
