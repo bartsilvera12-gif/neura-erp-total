@@ -62,7 +62,11 @@ type LineaCompra = {
   margen_venta: number | null;
   maneja_series: boolean;
   series_texto: string;
+  desc_tipo?: TipoDescuento; // descuento individual (opcional)
+  desc_valor?: number;
 };
+
+type TipoDescuento = "pct" | "monto";
 
 // ── SegmentedControl ───────────────────────────────────────────────────────────
 
@@ -236,9 +240,40 @@ export default function NuevaCompraPage() {
     );
   }, [tipoCambioNum]);
 
+  // ── Descuentos (opcionales) ────────────────────────────────────────────────
+  // 1) Precio final con descuento incluido: se carga directo en "Costo".
+  // 2) Descuento individual por producto (% o monto de la línea).
+  // 3) Descuento general sobre el total, repartido proporcionalmente entre los productos.
+  const [descGen, setDescGen] = useState<{ tipo: TipoDescuento; valor: number }>({ tipo: "pct", valor: 0 });
+
+  const lineasCalc = useMemo(() => {
+    const brutos = lineas.map((l) => l.total); // costo × cantidad, sin descuentos
+    const tras1 = lineas.map((l, i) => {
+      const v = l.desc_valor || 0;
+      if (v <= 0) return brutos[i];
+      const d = (l.desc_tipo ?? "pct") === "pct" ? brutos[i] * Math.min(v, 100) / 100 : Math.min(v * tipoCambioNum, brutos[i]);
+      return Math.max(0, brutos[i] - d);
+    });
+    const base = tras1.reduce((a, b) => a + b, 0);
+    let dG = 0;
+    if (descGen.valor > 0 && base > 0) {
+      dG = descGen.tipo === "pct" ? base * Math.min(descGen.valor, 100) / 100 : Math.min(descGen.valor * tipoCambioNum, base);
+    }
+    const factor = base > 0 ? (base - dG) / base : 1;
+    return lineas.map((l, i) => {
+      const neto = tras1[i] * factor;
+      const cant = l.cantidad || 0;
+      const costoNeto = cant > 0 ? neto / cant : l.costo_unitario_pyg;
+      const { subtotal, monto_iva } = desglosarIva(neto, l.iva_tipo);
+      const margen_venta = l.precio_venta > 0 && costoNeto > 0 ? ((l.precio_venta - costoNeto) / l.precio_venta) * 100 : null;
+      return { ...l, bruto: brutos[i], costo_unitario_pyg: costoNeto, subtotal, monto_iva, total: neto, margen_venta };
+    });
+  }, [lineas, descGen, tipoCambioNum]);
+
   // ── Totales de la compra ───────────────────────────────────────────────────
+  const totalBruto = useMemo(() => lineas.reduce((a, l) => a + l.total, 0), [lineas]);
   const totales = useMemo(() => {
-    return lineas.reduce(
+    return lineasCalc.reduce(
       (acc, l) => ({
         subtotal: acc.subtotal + l.subtotal,
         iva: acc.iva + l.monto_iva,
@@ -246,7 +281,7 @@ export default function NuevaCompraPage() {
       }),
       { subtotal: 0, iva: 0, total: 0 }
     );
-  }, [lineas]);
+  }, [lineasCalc]);
 
   // ── Agregar / editar / quitar línea ─────────────────────────────────────────
   function agregarProducto(prod: Producto) {
@@ -299,7 +334,7 @@ export default function NuevaCompraPage() {
     if (lineas.length === 0) return setErrorSubmit("Agregá al menos un producto a la compra.");
     if (cab.moneda === "USD" && tipoCambioNum <= 0)
       return setErrorSubmit("Cargá el tipo de cambio (USD → Gs.).");
-    const invalida = lineas.find((l) => l.cantidad <= 0 || l.costo_unitario_pyg <= 0);
+    const invalida = lineasCalc.find((l) => l.cantidad <= 0 || l.costo_unitario_pyg <= 0);
     if (invalida) return setErrorSubmit(`Revisá "${invalida.producto_nombre}": la cantidad y el costo deben ser mayores a 0.`);
     const sinPrecio = lineas.find((l) => !l.es_insumo_no_vendible && l.precio_venta <= 0);
     if (sinPrecio) return setErrorSubmit(`Cargá el precio de venta de "${sinPrecio.producto_nombre}".`);
@@ -317,12 +352,13 @@ export default function NuevaCompraPage() {
     const proveedor = proveedores.find((p) => String(p.id) === cab.proveedor_id);
     if (!proveedor) return setErrorSubmit("Proveedor no encontrado. Recargá e intentá de nuevo.");
 
-    const items: CompraItemPayload[] = lineas.map((l) => ({
+    const items: CompraItemPayload[] = lineasCalc.map((l) => ({
       producto_id: l.producto_id,
       producto_nombre: l.producto_nombre,
       cantidad: l.cantidad,
       costo_unitario: l.costo_unitario_pyg,
-      costo_unitario_original: l.costo_unitario_input,
+      // Costo neto (ya con descuentos) en la moneda de la cabecera, para que coincida con el total.
+      costo_unitario_original: tipoCambioNum > 0 ? l.costo_unitario_pyg / tipoCambioNum : l.costo_unitario_input,
       iva_tipo: l.iva_tipo,
       subtotal: l.subtotal,
       monto_iva: l.monto_iva,
@@ -787,6 +823,7 @@ export default function NuevaCompraPage() {
                       <th className="py-2 px-3 font-medium">Producto</th>
                       <th className="py-2 px-2 font-medium text-right w-16">Cant.</th>
                       <th className="py-2 px-2 font-medium text-right w-28">Costo ({monedaLabel})</th>
+                      <th className="py-2 px-2 font-medium w-32">Desc. (opcional)</th>
                       <th className="py-2 px-2 font-medium w-24">IVA</th>
                       <th className="py-2 px-2 font-medium text-right w-28">Precio venta</th>
                       <th className="py-2 px-2 font-medium text-right w-28 whitespace-nowrap">Total</th>
@@ -794,7 +831,7 @@ export default function NuevaCompraPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {lineas.map((l, i) => (
+                    {lineasCalc.map((l, i) => (
                       <tr key={l.producto_id} className="border-t border-slate-100 align-top">
                         <td className="py-2 px-3">
                           <div className="font-medium text-gray-800">{l.producto_nombre}</div>
@@ -843,6 +880,23 @@ export default function NuevaCompraPage() {
                           )}
                         </td>
                         <td className="py-2 px-2">
+                          <div className="flex gap-1">
+                            <select value={l.desc_tipo ?? "pct"}
+                              onChange={(e) => editarLinea(i, { desc_tipo: e.target.value as TipoDescuento })}
+                              aria-label="Tipo de descuento del producto"
+                              className="w-12 rounded-md border border-slate-200 px-1 py-1.5 text-xs bg-white">
+                              <option value="pct">%</option>
+                              <option value="monto">Gs</option>
+                            </select>
+                            <input type="number" min={0} step="any" value={l.desc_valor || ""}
+                              onChange={(e) => editarLinea(i, { desc_valor: parseFloat(e.target.value) || 0 })}
+                              onFocus={(e) => e.currentTarget.select()}
+                              placeholder="0"
+                              aria-label="Descuento del producto"
+                              className="w-16 rounded-md border border-slate-200 px-2 py-1.5 text-right text-sm outline-none focus:border-[#4FAEB2]" />
+                          </div>
+                        </td>
+                        <td className="py-2 px-2">
                           <select value={l.iva_tipo}
                             onChange={(e) => editarLinea(i, { iva_tipo: e.target.value as TipoIva })}
                             className="w-full rounded-md border border-slate-200 px-1.5 py-1.5 text-sm outline-none focus:border-[#4FAEB2] focus:ring-2 focus:ring-[#4FAEB2]/20 bg-white">
@@ -875,7 +929,7 @@ export default function NuevaCompraPage() {
                   </tbody>
                   <tfoot>
                     <tr className="border-t border-slate-200 bg-slate-50/60">
-                      <td className="py-2 px-3 text-xs font-semibold uppercase tracking-wide text-gray-500" colSpan={5}>
+                      <td className="py-2 px-3 text-xs font-semibold uppercase tracking-wide text-gray-500" colSpan={6}>
                         <div className="flex items-center justify-between gap-3">
                           <span>Total compra ({lineas.length} {lineas.length === 1 ? "ítem" : "ítems"})</span>
                           <button type="button" onClick={() => setLineas([])}
@@ -893,6 +947,32 @@ export default function NuevaCompraPage() {
               </div>
             )}
           </section>
+
+          {/* ── Descuento general (opcional) ─────────────────────────────────── */}
+          {lineas.length > 0 && (
+            <section className="space-y-2 rounded-lg border border-slate-200 p-4">
+              <SectionTitle>Descuento general sobre el total (opcional)</SectionTitle>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="w-48">
+                  <SegmentedControl<TipoDescuento> small value={descGen.tipo}
+                    options={[{ value: "pct", label: "Porcentaje %" }, { value: "monto", label: "Monto fijo" }]}
+                    onChange={(v) => setDescGen((p) => ({ ...p, tipo: v }))} />
+                </div>
+                <input type="number" min={0} step="any" value={descGen.valor || ""}
+                  onChange={(e) => setDescGen((p) => ({ ...p, valor: parseFloat(e.target.value) || 0 }))}
+                  placeholder="Descuento general"
+                  className="w-40 rounded-lg border border-slate-200 px-3 py-2 text-sm text-right outline-none focus:ring-2 focus:ring-[#0EA5E9]" />
+                {totalBruto - totales.total > 0.5 && (
+                  <span className="text-sm text-gray-600">
+                    Descuento total aplicado: <strong>{formatGs(totalBruto - totales.total)}</strong> (se reparte proporcionalmente entre los productos)
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-gray-500">
+                Si el proveedor ya factura con el precio descontado, cargá ese precio en “Costo” y no uses descuentos.
+              </p>
+            </section>
+          )}
 
           {/* ── Totales generales ────────────────────────────────────────────── */}
           {lineas.length > 0 && (
